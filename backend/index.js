@@ -54,6 +54,7 @@ const CATEGORIES = {
   HARASSMENT: {
     sensitive: true,
   },
+   
 
   OTHER: {
     sensitive: false,
@@ -160,12 +161,9 @@ const model = new ChatGoogleGenerativeAI({
 // ==========================================
 
 async function intakeNode(state) {
-
-  const structuredModel =
-    model.withStructuredOutput(draftSchema);
+  const structuredModel = model.withStructuredOutput(draftSchema);
 
   const draft = await structuredModel.invoke([
-
     [
       "system",
       `
@@ -181,7 +179,7 @@ Do not start grievance registration.
 
 GENERAL_QUESTION:
 The user asks about government services,
-policies, eligibility or grievance procedures.
+policies, eligibility, or grievance procedures.
 
 COMPLAINT:
 The user describes an actual problem
@@ -198,22 +196,23 @@ GRIEVANCE EXTRACTION:
 
 1. Extract information from the complete conversation.
 2. Never invent facts.
-3. Categories:
-   SCHOLARSHIP, ELECTRICITY, HARASSMENT, OTHER.
+3. Categories: SCHOLARSHIP, ELECTRICITY, HARASSMENT, OTHER.
 4. Identify location only when explicitly provided.
 5. Unknown location must be an empty string.
 6. Identify missing essential information.
 7. Never ask for information already provided.
 8. Keep descriptions factual and concise.
 9. Do not unnecessarily request sensitive information.
+10. Identify the relevant department name, category, and subcategory.
 
 For every complaint, location is required.
 
 LANGUAGE:
 Respond in the citizen's language:
-English, Hindi or Marathi.
+English, Hindi, or Marathi.
 
 IMPORTANT:
+
 For non-complaint intents:
 - category must be null.
 - missingDetails must be empty.
@@ -227,16 +226,13 @@ For complaints:
 Return structured output only.
       `,
     ],
-
     [
       "human",
       state.complaint,
     ],
-
   ]);
 
   // Enforce location requirement in application logic.
-
   if (
     draft.intent === "COMPLAINT" &&
     !draft.location.trim() &&
@@ -250,7 +246,6 @@ Return structured output only.
   return {
     draft,
   };
-
 }
 
 // ==========================================

@@ -3,108 +3,79 @@ import fs from "fs/promises";
 import path from "path";
 import { fileURLToPath } from "url";
 
-import { Document } from "@langchain/core/documents";
-
 import { RecursiveCharacterTextSplitter } from "@langchain/textsplitters";
-
 import { GoogleGenerativeAIEmbeddings } from "@langchain/google-genai";
-
-import { QdrantVectorStore } from "@langchain/qdrant";
-
-dotenv.config();
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const POLICY_DIRECTORY = path.join(
-  __dirname,
-  "../data/policies"
-);
+dotenv.config({
+  path: path.resolve(__dirname, "../.env"),
+});
 
-async function ingestDocuments() {
+async function test() {
   try {
-    console.log("Starting document ingestion...");
+    const directory = path.resolve(__dirname, "../data/policies");
+    const files = await fs.readdir(directory);
 
-    const files = await fs.readdir(POLICY_DIRECTORY);
-
-    const documents = [];
+    const texts = [];
 
     for (const file of files) {
       if (!file.endsWith(".txt")) continue;
 
-      const filePath = path.join(
-        POLICY_DIRECTORY,
-        file
-      );
-
       const content = await fs.readFile(
-        filePath,
+        path.join(directory, file),
         "utf-8"
       );
 
-      documents.push(
-        new Document({
-          pageContent: content,
-
-          metadata: {
-            source: file,
-            type: "government_policy",
-          },
-        })
-      );
-
-      console.log(`Loaded: ${file}`);
+      if (content.trim()) texts.push(content);
     }
-
-    if (documents.length === 0) {
-      throw new Error("No policy documents found");
-    }
-
-    // Split documents into chunks.
 
     const splitter = new RecursiveCharacterTextSplitter({
       chunkSize: 1000,
       chunkOverlap: 200,
     });
 
-    const chunks = await splitter.splitDocuments(
-      documents
-    );
+    const chunks = await splitter.createDocuments(texts);
 
-    console.log(`Created ${chunks.length} chunks`);
-
-    // Initialize embedding model.
+    console.log("Total chunks:", chunks.length);
 
     const embeddings = new GoogleGenerativeAIEmbeddings({
       apiKey: process.env.GOOGLE_API_KEY,
       model: "gemini-embedding-001",
       outputDimensionality: 3072,
+      taskType: "RETRIEVAL_DOCUMENT",
+      maxConcurrency: 2,
+      maxRetries: 5,
     });
 
-    // Create the vector collection and insert documents.
+    // Test the first actual 50 policy chunks
+    const batch = chunks.slice(0, 50);
 
-    const vectorStore = await QdrantVectorStore.fromDocuments(
-      chunks,
-      embeddings,
-      {
-        url: process.env.QDRANT_URL,
-        collectionName:
-          process.env.QDRANT_COLLECTION || "grievances",
-      }
+    console.log("Generating embeddings for 50 policy chunks...");
+
+    const vectors = await embeddings.embedDocuments(
+      batch.map((chunk) => chunk.pageContent)
     );
 
-    console.log("Documents successfully stored in Qdrant!");
+    console.log("Vectors received:", vectors.length);
 
-    return vectorStore;
+    vectors.forEach((vector, index) => {
+      if (!vector || vector.length !== 3072) {
+        console.error("Invalid vector at:", index);
+      }
+    });
+
+    console.log(
+      "Valid vectors:",
+      vectors.filter(
+        (v) => v?.length === 3072
+      ).length
+    );
 
   } catch (error) {
-    console.error(
-      "Document ingestion failed:",
-      error
-    );
-
-    process.exitCode = 1;
+    console.error("Test failed:", error);
   }
 }
 
-ingestDocuments();
+await test();
