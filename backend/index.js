@@ -204,12 +204,14 @@ GRIEVANCE EXTRACTION:
 8. Keep descriptions factual and concise.
 9. Do not unnecessarily request sensitive information.
 10. Identify the relevant department name, category, and subcategory.
+11.Specify complaint discription , location, ( no of affected people )
+12.
 
 For every complaint, location is required.
 
 LANGUAGE:
 Respond in the citizen's language:
-English, Hindi, or Marathi.
+English, Hindi, or Marathi only
 
 IMPORTANT:
 
@@ -290,10 +292,8 @@ function policyNode(state) {
     category,
     confidence,
   } = state.draft;
-
   const resolvedCategory =
     resolveCategory(category);
-
   const {
     sensitive,
   } = CATEGORIES[resolvedCategory];

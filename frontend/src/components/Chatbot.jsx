@@ -1,553 +1,260 @@
 import { useState, useRef, useEffect } from "react";
 import API from "../api/axios";
+import VoiceInput from "../components/VoiceInput.jsx";
+
+// Works on HTTP too (crypto.randomUUID needs HTTPS or localhost).
+const makeId = () =>
+  Date.now().toString(36) + Math.random().toString(36).slice(2);
+
+const WELCOME = {
+  role: "bot",
+  text: "Hello! 👋 Welcome to the Grievance AI Assistant. Describe your problem, and I'll help you register your grievance.",
+};
+
+const getHeaders = () => {
+  const token =
+    localStorage.getItem("token") || localStorage.getItem("authToken");
+  return token ? { Authorization: `Bearer ${token}` } : {};
+};
+
+// Shows the real reason a request failed.
+const errorText = (error, fallback) => {
+  const status = error.response?.status;
+  const message = error.response?.data?.message || error.message || fallback;
+  return status ? `${message} (error ${status})` : message;
+};
 
 export default function Chatbot() {
-
-  const [messages, setMessages] = useState([
-    {
-      role: "bot",
-      text: "Hello! 👋 Welcome to the Grievance AI Assistant. Describe your problem, and I'll help you register your grievance.",
-    },
-  ]);
-
+  const [messages, setMessages] = useState([WELCOME]);
   const [input, setInput] = useState("");
-
   const [loading, setLoading] = useState(false);
-
   const [draft, setDraft] = useState(null);
-
   const [draftId, setDraftId] = useState(null);
-
-  const [threadId, setThreadId] = useState(
-    () => crypto.randomUUID()
-  );
-
+  const [threadId, setThreadId] = useState(makeId);
   const [confirmed, setConfirmed] = useState(false);
-
   const bottomRef = useRef(null);
 
-  // Scroll automatically when new messages arrive.
+  const locked = loading || !!draftId || confirmed;
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({
-      behavior: "smooth",
-    });
+    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, loading]);
 
-  // Add message to chat.
-
-  const addMessage = (role, text) => {
-
-    setMessages((prev) => [
-      ...prev,
-      {
-        role,
-        text,
-      },
-    ]);
-
-  };
-
-  // Get JWT token.
-
-  const getToken = () => {
-
-    return (
-      localStorage.getItem("token") ||
-      localStorage.getItem("authToken")
-    );
-
-  };
-
-  // Authentication headers.
-
-  const getHeaders = () => {
-
-    const token = getToken();
-
-    return token ? { Authorization: `Bearer ${token}` } : {};
-
-  };
-
-  // ==================================
-  // SEND MESSAGE TO LANGGRAPH
-  // ==================================
+  const addMessage = (role, text) =>
+    setMessages((prev) => [...prev, { role, text }]);
 
   const sendMessage = async () => {
-
-    if (!input.trim() || loading || draftId || confirmed) {
-      return;
-    }
+    if (!input.trim() || locked) return;
 
     const userMessage = input.trim();
-
     addMessage("user", userMessage);
-
     setInput("");
-
     setLoading(true);
 
     try {
-
       const { data } = await API.post(
         "/grievances/analyze",
-
-        {
-          message: userMessage,
-
-          threadId,
-        },
-
-        {
-          headers: getHeaders(),
-        }
+        { message: userMessage, threadId },
+        { headers: getHeaders() }
       );
-
-      // Save AI-generated draft.
+      console.log("analyze response:", data);
 
       setDraft(data.draft || null);
 
-      // Check whether all details are available.
-
       if (data.completed && data.draftId) {
-
         setDraftId(data.draftId);
-
-        addMessage(
-          "bot",
-          data.reply ||
-          "Your grievance draft is ready!"
-        );
-
+        addMessage("bot", data.reply || "Your grievance draft is ready!");
         addMessage(
           "bot",
           "Please review your grievance details below. If everything is correct, click Confirm & Submit."
         );
-
       } else {
-
-        // More information required.
-
         addMessage(
           "bot",
-          data.reply ||
-          "Please provide some additional information."
+          data.reply || "Please provide some additional information."
         );
-
       }
-
     } catch (error) {
-
-      console.error(error);
-
-      addMessage(
-        "bot",
-        error.response?.data?.message ||
-        "Something went wrong. Please try again."
-      );
-
+      console.error("analyze failed:", error.response?.data || error);
+      addMessage("bot", errorText(error, "Something went wrong."));
+      setInput(userMessage); // keep the text so you can retry
     } finally {
-
       setLoading(false);
-
     }
-
   };
 
-  // ==================================
-  // CONFIRM GRIEVANCE
-  // ==================================
-
   const confirmGrievance = async () => {
-
     if (!draftId || loading) return;
-
     setLoading(true);
 
     try {
-
       const { data } = await API.post(
         `/grievances/${draftId}/confirm`,
-
         {},
-
-        {
-          headers: getHeaders(),
-        }
+        { headers: getHeaders() }
       );
+      console.log("confirm response:", data);
 
       setConfirmed(true);
-
       addMessage(
         "bot",
-
-        `🎉 Congratulations! Your grievance has been registered successfully.
+        `🎉 Your grievance has been registered successfully.
 
 Reference Number: ${data.referenceNumber}
 
 Status: ${data.status}
 
-Please save your reference number to track your grievance.
-
-Thank you for using our Grievance AI Assistant!`
+Please save your reference number to track your grievance.`
       );
-
     } catch (error) {
-
-      addMessage(
-        "bot",
-        error.response?.data?.message ||
-        "Unable to submit your grievance."
-      );
-
+      console.error("confirm failed:", error.response?.data || error);
+      addMessage("bot", errorText(error, "Unable to submit your grievance."));
     } finally {
-
       setLoading(false);
-
     }
-
   };
-
-  // ==================================
-  // NEW CONVERSATION
-  // ==================================
 
   const newConversation = () => {
-
-    setMessages([
-      {
-        role: "bot",
-        text: "Hello! 👋 Welcome to the Grievance AI Assistant. Describe your problem, and I'll help you register your grievance.",
-      },
-    ]);
-
+    setMessages([WELCOME]);
     setInput("");
-
     setDraft(null);
-
     setDraftId(null);
-
     setConfirmed(false);
-
-    // Every conversation gets a new thread ID.
-
-    setThreadId(crypto.randomUUID());
-
+    setThreadId(makeId());
   };
 
-  // ==================================
-  // UI
-  // ==================================
-
   return (
-
     <div className="min-h-screen bg-slate-100 flex justify-center items-center p-4">
-
       <div className="w-full max-w-5xl h-[90vh] bg-white rounded-2xl shadow-xl flex flex-col overflow-hidden">
-
         {/* HEADER */}
-
         <div className="bg-slate-950 text-white px-6 py-5 flex justify-between items-center">
-
-          <div className="flex items-center gap-4">
-
-
-
-            <div>
-
-              <h1 className="text-lg font-bold">
-
-                Grievance AI Assistant
-
-              </h1>
-
-
-
-            </div>
-          </div>
-
+          <h1 className="text-lg font-bold">Grievance AI Assistant</h1>
           <button
             onClick={newConversation}
             disabled={loading}
             className="border border-slate-600 px-4 py-2 rounded-lg text-sm hover:bg-slate-800 transition disabled:opacity-50"
           >
-
             + New Chat
-
           </button>
-
         </div>
 
         {/* CHAT AREA */}
-
-        <div className="flex-1 overflow-y-auto p-6 space-y-6 bg-white">
-
-          {/* Messages */}
-
+        <div className="flex-1 min-h-0 overflow-y-auto p-6 space-y-6">
           {messages.map((message, index) => (
-
             <div
               key={index}
-              className={`flex gap-3 ${message.role === "user"
-                ? "justify-end"
-                : "justify-start"
-                }`}
+              className={`flex gap-3 ${
+                message.role === "user" ? "justify-end" : "justify-start"
+              }`}
             >
-
-              {/* Bot Avatar */}
-
               {message.role === "bot" && (
-
                 <div className="w-9 h-9 shrink-0 rounded-full bg-blue-100 flex items-center justify-center">
-
-                  
-
-                </div>
-
-              )}
-
-              {/* Message */}
-
-              <div
-                className={`max-w-[80%] px-5 py-3 rounded-2xl text-sm leading-relaxed whitespace-pre-wrap break-words ${message.role === "user"
-                  ? "bg-blue-600 text-white rounded-br-none"
-                  : "bg-slate-100 text-slate-800 rounded-bl-none"
-                  }`}
-              >
-
-                {message.text}
-
-              </div>
-
-              {/* User Avatar */}
-
-              {message.role === "user" && (
-
-                <div className="w-9 h-9 shrink-0 rounded-full bg-green-100 flex items-center justify-center">
-
                   👤
-
                 </div>
-
               )}
-
+              <div
+                className={`max-w-[80%] px-5 py-3 rounded-2xl text-sm leading-relaxed whitespace-pre-wrap break-words ${
+                  message.role === "user"
+                    ? "bg-blue-600 text-white rounded-br-none"
+                    : "bg-slate-100 text-slate-800 rounded-bl-none"
+                }`}
+              >
+                {message.text}
+              </div>
+              {message.role === "user" && (
+                <div className="w-9 h-9 shrink-0 rounded-full bg-blue-100 flex items-center justify-center">
+                  👤
+                </div>
+              )}
             </div>
-
           ))}
 
-          {/* Loading */}
-
           {loading && (
-
-            <div className="flex items-center gap-3">
-
-              <div className="w-9 h-9 rounded-full bg-blue-100 flex items-center justify-center">
-              </div>
-
-              <div className="bg-slate-100 px-5 py-3 rounded-xl text-sm text-slate-500">
-
-                <span className="animate-pulse">
-
-                  AI is thinking...
-
-                </span>
-
-              </div>
-
+            <div className="bg-slate-100 w-fit px-5 py-3 rounded-xl text-sm text-slate-500 animate-pulse">
+              AI is thinking...
             </div>
-
           )}
-
           <div ref={bottomRef} />
-
         </div>
 
-        {/* GRIEVANCE PREVIEW */}
-
+        {/* PREVIEW */}
         {draft && draftId && !confirmed && (
-
-          <div className="mx-5 mb-4 p-5 rounded-xl border border-blue-200 bg-blue-50">
-
-            <div className="flex items-center justify-between mb-4">
-
-              <h2 className="font-bold text-blue-950">
-
-                📋 Grievance Preview
-
-              </h2>
-
-              <span className="text-xs bg-blue-200 text-blue-900 px-3 py-1 rounded-full">
-
-                Draft
-
-              </span>
-
-            </div>
-
+          <div className="mx-5 mb-4 p-5 max-h-[45%] overflow-y-auto rounded-xl border border-blue-200 bg-blue-50">
+            <h2 className="font-bold text-blue-950 mb-4">
+              📋 Grievance Preview (Draft)
+            </h2>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
-
-              <div>
-
-                <p className="text-slate-500 font-medium">
-
-                  Category
-
-                </p>
-
-                <p className="font-semibold text-slate-800">
-
-                  {draft.category}
-
-                </p>
-
-              </div>
-
-              <div>
-
-                <p className="text-slate-500 font-medium">
-
-                  Language
-
-                </p>
-
-                <p className="font-semibold text-slate-800">
-
-                  {draft.language}
-
-                </p>
-
-              </div>
-
-              <div>
-
-                <p className="text-slate-500 font-medium">
-
-                  Location
-
-                </p>
-
-                <p className="font-semibold text-slate-800">
-
-                  {draft.location || "Not provided"}
-
-                </p>
-
-              </div>
-
-              <div>
-
-                <p className="text-slate-500 font-medium">
-
-                  AI Confidence
-
-                </p>
-
-                <p className="font-semibold text-slate-800">
-
-                  {typeof draft.confidence === "number"
+              {[
+                ["Category", draft.category],
+                ["Language", draft.language],
+                ["Location", draft.location || "Not provided"],
+                [
+                  "AI Confidence",
+                  typeof draft.confidence === "number"
                     ? `${(draft.confidence * 100).toFixed(0)}%`
-                    : "N/A"}
-
-                </p>
-
-              </div>
-
+                    : "N/A",
+                ],
+              ].map(([label, value]) => (
+                <div key={label}>
+                  <p className="text-slate-500 font-medium">{label}</p>
+                  <p className="font-semibold text-slate-800">{value}</p>
+                </div>
+              ))}
             </div>
-
-            <div className="mt-4">
-
-              <p className="text-slate-500 font-medium text-sm">
-
-                Description
-
-              </p>
-
-              <p className="text-slate-800 text-sm mt-1">
-
-                {draft.description}
-
-              </p>
-
-            </div>
-
+            <p className="mt-4 text-slate-500 font-medium text-sm">Description</p>
+            <p className="text-slate-800 text-sm mt-1">{draft.description}</p>
             <button
               onClick={confirmGrievance}
               disabled={loading}
               className="w-full mt-5 bg-green-600 hover:bg-green-700 text-white py-3 rounded-xl font-semibold transition disabled:opacity-50"
             >
-
-              {loading
-                ? "Submitting..."
-                : "✓ Confirm & Submit Grievance"}
-
+              {loading ? "Submitting..." : "✓ Confirm & Submit Grievance"}
             </button>
-
           </div>
-
         )}
 
-        {/* SUCCESS */}
-
         {confirmed && (
-
           <div className="mx-5 mb-4 p-4 rounded-xl bg-green-50 border border-green-200 text-green-800 text-center">
-
             ✓ Grievance successfully submitted!
-
           </div>
-
         )}
 
         {/* INPUT */}
-
-        <div className="border-t border-slate-200 p-5">
-
-          <div className="flex gap-3">
-
-            <input
-              type="text"
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") {
-                  sendMessage();
-                }
-              }}
-              disabled={loading || !!draftId || confirmed}
-              placeholder={
-                confirmed
-                  ? "Grievance submitted successfully"
-                  : draftId
-                    ? "Review your grievance above"
-                    : "Type your complaint or additional details..."
+        <div className="border-t border-slate-200 p-5 flex gap-3">
+          <input
+            type="text"
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                sendMessage();
               }
-              className="flex-1 border border-slate-300 rounded-xl px-5 py-3 outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-slate-100"
-            />
-
-            <button
-              onClick={sendMessage}
-              disabled={
-                !input.trim() ||
-                loading ||
-                !!draftId ||
-                confirmed
-              }
-              className="bg-blue-600 hover:bg-blue-700 text-white px-7 rounded-xl font-semibold transition disabled:opacity-50"
-            >
-
-              Send ➤
-
-            </button>
-
-          </div>
-
-
+            }}
+            disabled={locked}
+            placeholder={
+              confirmed
+                ? "Grievance submitted successfully"
+                : draftId
+                  ? "Review your grievance above"
+                  : "Type your complaint or additional details..."
+            }
+            className="flex-1 min-w-0 border border-slate-300 rounded-xl px-5 py-3 outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-slate-100"
+          />
+          <VoiceInput
+            disabled={locked}
+            onText={(text) =>
+              setInput((prev) => (prev ? `${prev} ${text}` : text))
+            }
+          />
+          <button
+            onClick={sendMessage}
+            disabled={!input.trim() || locked}
+            className="bg-blue-600 hover:bg-blue-700 text-white px-7 rounded-xl font-semibold transition disabled:opacity-50"
+          >
+            Send ➤
+          </button>
         </div>
-
       </div>
-
     </div>
-
   );
-
 }

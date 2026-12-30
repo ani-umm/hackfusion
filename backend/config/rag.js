@@ -1,13 +1,14 @@
+
 import dotenv from "dotenv";
 import { GoogleGenerativeAIEmbeddings } from "@langchain/google-genai";
 import { QdrantVectorStore } from "@langchain/qdrant";
+import { QdrantClient } from "@qdrant/js-client-rest";
 
 dotenv.config();
 
 const COLLECTION_NAME =
   process.env.QDRANT_COLLECTION || "grievances";
 
-let embeddings;
 let vectorStore;
 
 export async function initializeRAG() {
@@ -21,22 +22,37 @@ export async function initializeRAG() {
     throw new Error("QDRANT_URL is missing");
   }
 
-  embeddings = new GoogleGenerativeAIEmbeddings({
+  const embeddings = new GoogleGenerativeAIEmbeddings({
     apiKey: process.env.GOOGLE_API_KEY,
     model: "gemini-embedding-001",
     outputDimensionality: 3072,
   });
 
-  // Connect to an existing collection.
+  const client = new QdrantClient({
+    url: process.env.QDRANT_URL,
+    port: 443,
+    https: true,
+    timeout: 30000,
+  });
+
+  console.log("Checking Qdrant connection...");
+
+  const collections = await client.getCollections();
+
+  console.log(
+    "Qdrant connected. Collections:",
+    collections.collections.map((c) => c.name)
+  );
+
   vectorStore = await QdrantVectorStore.fromExistingCollection(
     embeddings,
     {
-      url: process.env.QDRANT_URL,
+      client,
       collectionName: COLLECTION_NAME,
     }
   );
 
-  console.log("RAG: Qdrant connected successfully");
+  console.log("RAG initialized successfully!");
 
   return vectorStore;
 }
@@ -46,9 +62,7 @@ export async function retrieveDocuments(query, limit = 4) {
     throw new Error("RAG has not been initialized");
   }
 
-  if (!query?.trim()) {
-    return [];
-  }
+  if (!query?.trim()) return [];
 
   const results = await vectorStore.similaritySearchWithScore(
     query,
